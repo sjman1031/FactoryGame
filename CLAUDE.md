@@ -33,25 +33,27 @@
 - UI: UGUI(`Slider`, `Button`) + TextMeshPro(`TMP_Text`).
 - 입력: 구 Input Manager(`Input.GetAxis`/`GetButtonDown`).
 
-## 3. 폴더와 파일 (Assets/Scripts, 39개 — 2026-11-23 기준)
+## 3. 폴더와 파일 (Assets/Scripts, 42개 — 2026-11-25 기준)
 | 폴더 | 파일 |
 |---|---|
 | Core | GameBootstrapper, SingletonManager, TickManager, Inventory, TaskExtensions |
 | Data | GameDatabase, ItemData, RecipeData, ResourceNodeData |
-| World | ChunkData, ChunkGenerator, ChunkInstance, ChunkUtils, OreTable, WorldPreGenerator, WorldStreamingManager |
+| World | ChunkData, ChunkGenerator, ChunkInstance, ChunkPainter, ChunkUtils, OreTable, TerrainPalette, WorldPreGenerator, WorldStreamingManager |
 | Buildings | BuildingBase, BuildingCatalog, BuildingHotbar, BuildingPlacer, BuildingRegistry, ConveyorBelt, ManufacturerBuilding, MinerBuilding, StorageBuilding, ResourceNodeBehaviour(V2 결정 대기) |
 | Player | InputManager, PlayerController, PlayerMovementManager, PlayerStateManager |
 | Save | SaveSystem, SaveController, LiveData(+InventorySaveUtil) |
 | UI | LoadingSceneController, LoadingUIController |
 | Loading | LoadingContext |
-| Editor | DataImporter |
-| Preview | TerrainPreview, PreviewFlyCamera (지형 생성 미리보기 — 세이브 안 거침, `docs/feature-2026-11-23.md`) |
+| Editor | DataImporter, ChunkPrefabCreator(Tools › Terrain › Chunk 프리팹 만들기) |
+| Preview | TerrainPreview, PreviewFlyCamera (지형 생성 미리보기 — 세이브 안 거침, `docs/feature-2026-11-23.md`. 색칠은 게임과 같은 ChunkPainter, `docs/feature-2026-11-25.md`) |
 
 그 밖의 자산:
 - `Assets/Data/CSV/` — items(17행) · recipes(12행) · resource_nodes(5행). UTF-8 BOM, `#` 주석 줄 있음.
 - `Assets/Data/ScriptableObjects/` — Items 17 · Recipes 12 · ResourceNodes 5. **아직 이전 필드명(nodeID, craftingTime)으로 저장돼 있음** → `FormerlySerializedAs`로 읽힘. 전체 임포트하면 새 이름으로 갱신된다.
-- `Assets/Scenes/` — LoadingScene, MainScene, TerrainPreviewScene. 구성안은 `docs/bugfix-2026-11-22.md` 4절(S4), 미리보기 씬은 `docs/feature-2026-11-23.md` 5절. 사용자가 에디터에서 구성 중(2026-11-23 커밋). **Build Settings에 MainScene만 있고 LoadingScene(0)이 빠져 있음** → 빌드하면 SaveSystem 없이 MainScene부터 시작한다. LoadingScene(0) · MainScene(1)로 고쳐야 함.
-- `Assets/Prefabs/` 없음. `Assets/Resources/GameDatabase.asset` 없음(전체 임포트로 생성).
+- `Assets/Scenes/` — LoadingScene, MainScene, TerrainPreviewScene. 구성안은 `docs/bugfix-2026-11-22.md` 4절(S4), 미리보기 씬은 `docs/feature-2026-11-23.md` 5절. 사용자가 에디터에서 구성 중 — LoadingScene 로딩 UI 완성, MainScene `_chunkPrefab` 연결(2026-12-09 커밋, `docs/docs-2026-12-09.md`). **Build Settings에 MainScene만 있고 LoadingScene(0)이 빠져 있음** → 빌드하면 SaveSystem 없이 MainScene부터 시작한다. LoadingScene(0) · MainScene(1)로 고쳐야 함.
+- `Assets/Prefabs/` — Chunk(메뉴로 생성, `Materials/Terrain.mat` · `Data/TerrainPalette.asset`와 함께) + 건물 4종 ConveyorBelt · Manufacturer · Miner · Storage(기본 도형, **레이어 Default — Building으로 바꿔야 함**, 아직 BuildingCatalog에 미연결).
+- `Assets/Fonts/` — NotoSansKR + SDF 에셋(한글용, 아직 어느 텍스트에도 미지정). `Assets/TextMesh Pro/` — TMP Essentials + Examples & Extras.
+- `Assets/Resources/GameDatabase.asset` 없음(전체 임포트로 생성).
 - `docs/` — 4절 "문서 목록" 참고.
 
 ## 4. 문서 목록 (docs/)
@@ -63,6 +65,8 @@
 | `docs-2026-11-22.md` | CLAUDE.md 전면 정리, 리뷰 문서 이동, 수정 기록 규칙 도입 |
 | `bugfix-2026-11-22.md` | 씬 구성 점검: 배치 입력(BuildingHotbar), 게임 씬 이름, Ground 레이어 수정 + **씬·프리팹 구성안(S4)** |
 | `feature-2026-11-23.md` | 지형 생성 미리보기(TerrainPreview, PreviewFlyCamera) + **미리보기 씬 구성안** |
+| `feature-2026-11-25.md` | 색칠 공용화(ChunkPainter · TerrainPalette) + Chunk 프리팹 생성 메뉴. 미리보기 색이 게임 청크에도 나옴 |
+| `docs-2026-12-09.md` | 에디터 작업분(LoadingScene UI, 프리팹 5종, Ground 레이어, TMP·한글 폰트) 커밋 정리 + 남은 빈칸 |
 
 우선순위는 리뷰 로드맵을 따르되, 이미 처리된 항목은 `bugfix-2026-11-21.md` 기준으로 판단한다.
 
@@ -119,21 +123,21 @@
 - 2026-11-21 리뷰 확정 버그 B1~B13 **전부 수정**. 자세한 내용은 `docs/bugfix-2026-11-21.md`.
 - 리뷰가 제안한 해법이 이 Unity 버전에서 안 될 수 있다(Awaitable). 제안을 적용하기 전에 버전부터 확인한다.
 
-## 9. 현재 상태와 할 일 (2026-11-23)
+## 9. 현재 상태와 할 일 (2026-12-09)
 
 ### 사용자가 Unity 에디터에서 할 일 (아직 안 함)
-1. Unity를 열어 컴파일 확인. `.meta` 11개(BuildingCatalog, ManufacturerBuilding, ResourceNodeBehaviour, TaskExtensions, GameDatabase, PlayerStateManager, LiveData, SaveController, ChunkData, ChunkUtils, OreTable)는 **생성·커밋 완료(2026-11-22)**. 새 `BuildingHotbar.cs.meta`는 다음에 Unity를 열 때 생긴다 → 커밋해야 다른 PC에서 GUID가 같다.
+1. Unity를 열어 컴파일 확인. `.meta` 11개(BuildingCatalog, ManufacturerBuilding, ResourceNodeBehaviour, TaskExtensions, GameDatabase, PlayerStateManager, LiveData, SaveController, ChunkData, ChunkUtils, OreTable)는 **생성·커밋 완료(2026-11-22)**, `BuildingHotbar.cs.meta`도 커밋 완료. 새 스크립트를 추가하면 Unity가 만든 `.meta`를 커밋해야 다른 PC에서 GUID가 같다.
 2. **세이브를 열기 전에** Data Importer › 🔄 전체 임포트 → `Assets/Resources/GameDatabase.asset` 생성.
-3. Tags & Layers에 `Ground`, `Building` 레이어 추가.
-4. 씬·프리팹 구성(S4): `docs/bugfix-2026-11-22.md` 4절 구성안대로. Build Settings에 LoadingScene(0) · MainScene(1) 등록. Play는 항상 LoadingScene에서 시작.
+3. Tags & Layers: `Ground`(6번)는 추가됨. **`Building` 레이어 추가** 후 건물 프리팹 4종에 지정.
+4. 씬·프리팹 구성(S4): `docs/bugfix-2026-11-22.md` 4절 구성안대로. Chunk 프리팹 생성·`_chunkPrefab` 연결, LoadingScene UI는 완료. 남은 것: 건물 프리팹을 BuildingCatalog/Hotbar에 연결, `WorldStreamingManager._player` 연결, LoadingScene 텍스트에 NotoSansKR SDF 지정(한글 □ 방지), Build Settings에 LoadingScene(0) · MainScene(1) 등록. Play는 항상 LoadingScene에서 시작.
 5. 구성 후 Play 모드 체크리스트: `docs/bugfix-2026-11-21.md` 5절. 건물 배치는 숫자키 1~4(BuildingHotbar), R 회전, Esc 취소.
-6. 지형 미리보기: `Assets/Scenes/TerrainPreviewScene.unity`를 열고 Play(세이브 불필요). 구성은 `docs/feature-2026-11-23.md` 5절. `Preview/` .meta 3개는 커밋 완료.
+6. 지형 미리보기: `Assets/Scenes/TerrainPreviewScene.unity`를 열고 Play(세이브 불필요). 구성은 `docs/feature-2026-11-23.md` 5절. `Preview/` .meta 3개는 커밋 완료. (선택) `TerrainPreview._chunkPrefab`에 Chunk 프리팹을 연결하면 게임과 같은 프리팹으로 그린다. 색은 `Assets/Data/TerrainPalette.asset` 하나로 게임·미리보기 공통.
 
 ### 사용자 결정 대기 (구조 변경 — 먼저 묻고 진행)
 | ID | 내용 | 선택지 |
 |---|---|---|
 | W1 | 부트스트래퍼 초기화 순서 | (a) 부트스트래퍼가 `OnInitialize`를 순서대로 호출 / (b) 주석을 "필수 참조 검증"으로 고침 |
-| K1 | 청크 사이 1칸 틈 | world.bin v3(청크당 65×65) — 기존 세이브 비호환 |
+| K1 | 청크 사이 1칸 틈 (색칠 후 더 잘 보일 수 있음) | world.bin v3(청크당 65×65) — 기존 세이브 비호환 |
 | W11 | 시드 x/z 분리 | 광맥 위치가 바뀜 → v3와 묶을지 |
 | W5·W14·W4·K4 | 격자 점유 딕셔너리 | 리뷰 로드맵 13번으로 진행할지 |
 | W13 | Save 리더 소유권 | `IChunkSource` + asmdef 분리 |
@@ -164,6 +168,8 @@
 | 2026-11-22 | `docs/docs-2026-11-22.md` | CLAUDE.md 전면 정리, 리뷰 문서 `새 폴더/` → `docs/` 이동, 수정 기록 규칙(0절) 도입 |
 | 2026-11-22 | `docs/bugfix-2026-11-22.md` | 씬 구성 점검: BuildingHotbar 추가(배치 진입점), 게임 씬 이름 MainScene + 사전 검사, 청크 Ground 레이어 자동 지정, Placer 마스크·카메라 방어, 씬 구성안 |
 | 2026-11-23 | `docs/feature-2026-11-23.md` | 지형 생성 미리보기 추가(게임 생성 코드 그대로 사용, 높이·광맥 색칠, 솟아오르는 연출). WorldPreGenerator.SpawnPoint·BuildCoordList, ChunkGenerator.FLAT_RADIUS·TRANSITION_RADIUS 공개 |
+| 2026-11-25 | `docs/feature-2026-11-25.md` | 미리보기 색칠을 ChunkPainter·TerrainPalette로 공용화 → 게임 청크에도 같은 색. Chunk 프리팹 생성 메뉴(ChunkPrefabCreator). TerrainPreview.ViewMode → ChunkPainter.Mode |
+| 2026-12-09 | `docs/docs-2026-12-09.md` | 11-25 코드 + 에디터 작업분(LoadingScene UI, Chunk·건물 프리팹, Ground 레이어, TMP·NotoSansKR) 커밋. 남은 빈칸 정리 |
 
 ---
 

@@ -7,6 +7,7 @@ public class ChunkInstance : MonoBehaviour
 {
     public ChunkData Data { get; private set; }
     private MeshFilter _filter; private MeshCollider _collider;
+    private ChunkPainter _painter;
 
     // 청크 오브젝트는 풀에서 재사용되므로 메시도 하나만 만들어 계속 다시 채운다.
     // (이전에는 BuildMesh마다 new Mesh를 만들고 이전 것을 지우지 않아 재사용할수록 메시가 쌓였음)
@@ -73,5 +74,10 @@ public class ChunkInstance : MonoBehaviour
         // MeshCollider는 같은 메시를 다시 넣어야 바뀐 형태로 다시 굽는다
         _collider.sharedMesh = null;
         _collider.sharedMesh = _mesh;
+
+        // 색칠은 선택 사항 — ChunkPainter가 붙어 있을 때만. 활성화 전에 칠해 이전 좌표의 색이 보이는 프레임이 없게 한다.
+        // 프리팹에 없어서 나중에 코드로 붙인 경우(TerrainPreview)도 잡도록 Awake가 아니라 여기서 찾는다
+        if (_painter == null) _painter = GetComponent<ChunkPainter>();
+        if (_painter != null) _painter.Paint(data);
     }
 }

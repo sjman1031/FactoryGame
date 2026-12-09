@@ -349,7 +349,7 @@ MonoBehaviour:
   _viewDistance: 3
   _chunksPerFrame: 2
   _player: {fileID: 0}
-  _chunkPrefab: {fileID: 0}
+  _chunkPrefab: {fileID: 4537865448189967046, guid: 9a38b9dbbbd4fce4c86ebe40f477163a, type: 3}
 --- !u!4 &873305186
 Transform:
   m_ObjectHideFlags: 0
