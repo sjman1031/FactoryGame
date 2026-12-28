@@ -27,19 +27,15 @@ public class ConveyorBelt : BuildingBase, IItemInput
         AdvanceBelt(deltaTime);
     }
 
-    public void Connect(IItemOutput source, IItemInput target)
-    {
-        inputSource = source; outputTarget = target;
-    }
-
     /// <summary>
-    /// 뒤 칸 건물을 소스로, 앞 칸 건물을 타깃으로 연결한다. 이미 연결된 쪽은 그대로 둔다.
-    /// 벨트를 놓을 때, 이웃에 건물이 새로 생길 때, 저장에서 복원할 때 호출된다.
+    /// 뒤 칸 건물을 소스로, 앞 칸 건물을 타깃으로 연결한다. 항상 점유표를 보고 새로 정하므로
+    /// 파괴된 건물을 붙잡고 있지 않는다.
+    /// 벨트를 놓을 때, 이웃 건물이 생기거나 없어질 때, 저장에서 복원할 때 호출된다.
     /// </summary>
     public void ResolveConnections()
     {
-        inputSource  ??= FindNeighbor<IItemOutput>(transform.position - transform.forward);
-        outputTarget ??= FindNeighbor<IItemInput>(transform.position + transform.forward);
+        inputSource  = FindNeighbor<IItemOutput>(-1);
+        outputTarget = FindNeighbor<IItemInput>(1);
 
         // 앞 칸 벨트가 나를 향하고 있으면 둘이 서로에게 밀어 넣어 아이템이 영원히 오간다 — 연결하지 않는다
         if (outputTarget is ConveyorBelt front &&
@@ -47,13 +43,13 @@ public class ConveyorBelt : BuildingBase, IItemInput
             outputTarget = null;
     }
 
-    // 이웃 칸 가운데(건물 높이 중간)에 작은 구를 놓아 그 칸의 건물을 찾는다. 대각선 칸에는 닿지 않는 크기.
-    private T FindNeighbor<T>(Vector3 cell) where T : class
+    // 앞(+1) 또는 뒤(-1) 칸의 건물. 같은 높이만 잇는다 — 한 칸 높은 곳과는 이어지지 않는다.
+    private T FindNeighbor<T>(int direction) where T : class
     {
-        foreach (var col in Physics.OverlapSphere(cell + Vector3.up * 0.5f, 0.3f))
-            if (col.GetComponentInParent<BuildingBase>() is T found && !ReferenceEquals(found, this))
-                return found;
-        return null;
+        Vector3 f    = transform.forward * direction;
+        var     cell = BuildingGrid.PositionToCell(transform.position)
+                     + new Vector3Int(Mathf.RoundToInt(f.x), 0, Mathf.RoundToInt(f.z));
+        return BuildingGrid.Get(cell) as T;
     }
 
     /// <summary>앞 벨트가 밀어 넣을 때. 자리가 있으면 맨 뒤에 올린다.</summary>

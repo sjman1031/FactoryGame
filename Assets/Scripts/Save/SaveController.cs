@@ -10,8 +10,10 @@ public class SaveController : MonoBehaviour
     [SerializeField] private PlayerController _player;
     [SerializeField] private BuildingCatalog  _catalog;
 
-    // 지형 메시는 청크 로드 후 다음 프레임에 생기므로, 그 사이 지면 아래로 빠지지 않게 살짝 띄워 배치한다
-    private const float RESTORE_LIFT = 1.5f;
+    // 저장된 위치에서 살짝 띄워 배치한다 — 피벗이 몸 가운데인 플레이어도 시작 지점(지면 높이)에 묻히지 않게.
+    // 천장이 낮은 동굴 안이면 들어갈 수 있는 만큼만 띄운다.
+    private const float RESTORE_LIFT      = 1.5f;
+    private const float RESTORE_LIFT_STEP = 0.25f;
 
     // 불러올 때 GameDatabase에서 찾지 못한 플레이어 아이템 — 다음 저장에 그대로 다시 쓴다
     private List<InventoryEntry> _unresolvedPlayerItems;
@@ -64,13 +66,43 @@ public class SaveController : MonoBehaviour
 
     private void RestorePlayer(PlayerLiveData data)
     {
+        var position = FindFreePosition(new Vector3(data.px, data.py, data.pz));
+        // ?.는 Unity의 파괴 검사를 건너뛰므로 == null로 확인한다
+        var streaming = WorldStreamingManager.Instance;
+        if (streaming != null) streaming.EnsureLoaded(position);
+
         // CharacterController는 위치를 내부에 들고 있어서, 끈 상태에서 옮겨야 순간이동이 적용된다
         _player.CC.enabled = false;
-        _player.transform.SetPositionAndRotation(
-            new Vector3(data.px, data.py + RESTORE_LIFT, data.pz),
-            Quaternion.Euler(0f, data.rotY, 0f));
+        _player.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, data.rotY, 0f));
         _player.CC.enabled = true;
 
         _unresolvedPlayerItems = InventorySaveUtil.Restore(_player.PlayerInventory, data.inventory, _player);
+    }
+
+    /// <summary>saved에서 최대 RESTORE_LIFT까지 띄운, 블록에 끼지 않는 위치. 없으면 그 자리의 지표 위.</summary>
+    private Vector3 FindFreePosition(Vector3 saved)
+    {
+        var world = VoxelWorld.Active;
+        if (world == null) return saved + Vector3.up * RESTORE_LIFT;
+
+        float feet = _player.CC.center.y - _player.CC.height * 0.5f;   // 피벗에서 발까지
+        for (float lift = RESTORE_LIFT; lift >= 0f; lift -= RESTORE_LIFT_STEP)
+        {
+            var p = saved + Vector3.up * lift;
+            if (IsBodyFree(world, p, p.y + feet)) return p;
+        }
+
+        var cell = ChunkUtils.WorldToCell(saved);
+        return new Vector3(saved.x, world.GetTopY(cell.x, cell.z) - feet + 0.1f, saved.z);
+    }
+
+    private bool IsBodyFree(VoxelWorld world, Vector3 p, float feetY)
+    {
+        const float SLACK = 0.1f;   // CharacterController의 skinWidth만큼은 겹쳐도 된다
+        var cell = ChunkUtils.WorldToCell(p);
+        int top  = Mathf.FloorToInt(feetY + _player.CC.height - SLACK);
+        for (int y = Mathf.FloorToInt(feetY + SLACK); y <= top; y++)
+            if (world.IsSolid(new Vector3Int(cell.x, y, cell.z))) return false;
+        return true;
     }
 }

@@ -51,6 +51,8 @@ public class TerrainPreview : MonoBehaviour
     private readonly List<Vector2Int>              _pending = new();
     private readonly Dictionary<Vector2Int, Built> _built   = new();
     private readonly List<Built>                   _rising  = new();
+    // 경계 면을 가리려면 이웃 청크의 높이도 필요하다 — 미리 만든 이웃은 자기 차례에 그대로 쓴다
+    private readonly Dictionary<Vector2Int, ChunkData> _data = new();
     private readonly Stopwatch                     _sw = new();
 
     private Material          _runtimeMaterial;   // 직접 만든 것만 파괴한다
@@ -150,17 +152,21 @@ public class TerrainPreview : MonoBehaviour
     private void BuildChunk(Vector2Int coord)
     {
         _sw.Restart();
-        ChunkData data = ChunkGenerator.Generate(coord);
+        ChunkData data = GetData(coord);
+        var neighbors  = new ChunkNeighbors(
+            GetData(coord + Vector2Int.left), GetData(coord + Vector2Int.right),
+            GetData(coord + Vector2Int.down), GetData(coord + Vector2Int.up));
         _generateMs += _sw.Elapsed.TotalMilliseconds;
 
         var (chunk, painter) = CreateChunkObject(coord);
         painter.PaintMode = _viewMode;
         if (_palette != null) painter.Palette = _palette;
 
-        // WorldStreamingManager.Load와 같은 순서: 위치 → 메시(+색칠) → 활성화
+        // WorldStreamingManager.Load와 같은 순서: 위치 → 활성화 → 메시(+색칠)
         chunk.transform.position = ChunkUtils.ChunkToWorld(coord);
+        chunk.gameObject.SetActive(true);
         _sw.Restart();
-        chunk.BuildMesh(data);
+        chunk.BuildMesh(data, neighbors);
         _meshMs += _sw.Elapsed.TotalMilliseconds;
 
         var built = new Built { chunk = chunk, painter = painter, bornTime = Time.time };
@@ -171,7 +177,14 @@ public class TerrainPreview : MonoBehaviour
             chunk.transform.localScale = new Vector3(1f, 0.01f, 1f);
             _rising.Add(built);
         }
-        chunk.gameObject.SetActive(true);
+    }
+
+    /// <summary>청크의 높이. 처음 물어볼 때 만든다. 맵 밖이면 null.</summary>
+    private ChunkData GetData(Vector2Int c)
+    {
+        if (c.x < 0 || c.y < 0 || c.x >= _mapWidth || c.y >= _mapHeight) return null;
+        if (!_data.TryGetValue(c, out var data)) _data[c] = data = ChunkGenerator.Generate(c);
+        return data;
     }
 
     private (ChunkInstance chunk, ChunkPainter painter) CreateChunkObject(Vector2Int coord)
@@ -183,7 +196,7 @@ public class TerrainPreview : MonoBehaviour
         }
         else
         {
-            // RequireComponent가 MeshFilter·MeshRenderer·MeshCollider를 먼저 붙인 뒤 ChunkInstance.Awake가 돈다
+            // RequireComponent가 MeshRenderer를 먼저 붙인 뒤 ChunkInstance.Awake가 돈다
             var go = new GameObject();
             go.transform.SetParent(transform, false);
             chunk = go.AddComponent<ChunkInstance>();
@@ -213,12 +226,13 @@ public class TerrainPreview : MonoBehaviour
 
     private void ClearAll()
     {
-        // 메시는 ChunkInstance.OnDestroy, 텍스처는 ChunkPainter.OnDestroy가 지운다
+        // 메시는 ChunkInstance.OnDestroy가 지운다. 색상표 텍스처는 팔레트의 것이라 지우지 않는다
         foreach (var b in _built.Values)
             if (b.chunk != null) Destroy(b.chunk.gameObject);
         _built.Clear();
         _rising.Clear();
         _pending.Clear();
+        _data.Clear();
     }
 
     // ── 색칠 ─────────────────────────────────────────────────
@@ -232,7 +246,7 @@ public class TerrainPreview : MonoBehaviour
             if (b.painter == null) continue;
             b.painter.PaintMode = _viewMode;
             if (_palette != null) b.painter.Palette = _palette;
-            b.painter.Repaint();
+            b.chunk.Rebuild();   // 색은 메시의 UV에 있다
         }
         _paintMs = _built.Count == 0 ? 0 : _sw.Elapsed.TotalMilliseconds / _built.Count;
     }

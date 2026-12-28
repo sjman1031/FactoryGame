@@ -7,6 +7,10 @@ public abstract class BuildingBase : MonoBehaviour
     // 값은 Awake(새로 배치)나 Deserialize(저장에서 복원)에서만 정해진다.
     [System.NonSerialized] public string instanceId;
 
+    [Tooltip("차지하는 칸 수. 피벗(바닥 가운데)이 있는 칸에서 +x, +y, +z 쪽으로 센다. 회전하면 함께 돈다.")]
+    [SerializeField] private Vector3Int _footprint = Vector3Int.one;
+    public Vector3Int Footprint => _footprint;
+
     private Renderer[] _renderers;
 
     // Deserialize가 Awake보다 먼저 호출될 수 있으므로
@@ -17,7 +21,7 @@ public abstract class BuildingBase : MonoBehaviour
             instanceId = System.Guid.NewGuid().ToString();
 
         // 배치·복원 어느 경로로 생겨도 Building 레이어가 되도록 여기서 정한다.
-        // 자식까지 바꿔야 자식에 달린 콜라이더도 BuildingPlacer의 겹침 검사에 걸린다.
+        // 자식까지 바꿔야 자식에 달린 콜라이더도 TerrainEditTool의 레이캐스트를 막는다.
         int layer = LayerMask.NameToLayer("Building");
         if (layer >= 0)
             foreach (var t in GetComponentsInChildren<Transform>(true))
@@ -29,6 +33,7 @@ public abstract class BuildingBase : MonoBehaviour
     {
         TickManager.Instance.Register(this);
         BuildingRegistry.Register(instanceId, this);
+        BuildingGrid.Add(this);   // 배치·복원 때 이미 등록됐으면 그대로다. 씬에 미리 놓은 건물을 위해 부른다
 
         // 저장에서 복원된 건물은 발밑 청크가 아직 안 올라왔을 수 있다.
         // 숨겨 두면 그 청크가 로드될 때 WorldStreamingManager가 다시 보이게 한다.
@@ -43,6 +48,8 @@ public abstract class BuildingBase : MonoBehaviour
     {
         TickManager.Instance?.Unregister(this);
         BuildingRegistry.Unregister(instanceId, this);
+        // 이 건물에 이어진 벨트가 파괴된 건물을 계속 붙잡지 않게 다시 연결한다
+        if (BuildingGrid.Remove(this)) BuildingGrid.ReconnectBeltsAround(this);
     }
 
     public abstract void OnBuildingPlaced();

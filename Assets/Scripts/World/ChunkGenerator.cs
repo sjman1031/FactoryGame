@@ -21,6 +21,9 @@ public static class ChunkGenerator
     // [최적화] GetAll() 결과를 캐싱 — Generate() 호출마다 리스트 반환 객체 생성 방지
     private static IReadOnlyList<OreDefinition> _cachedOres;
 
+    /// <summary>광물 정의 전체. 순서는 테이블을 바꾸기 전까지 변하지 않는다.</summary>
+    public static IReadOnlyList<OreDefinition> Ores => _cachedOres ??= _oreTable.GetAll();
+
     public static void SetSeed(float seed)          => _seed     = seed;
     /// <summary>평지 존의 중심(월드 x, z). 새 월드를 생성하기 전에 스폰 위치로 지정한다.</summary>
     public static void SetFlatCenter(Vector2 worldXZ) => _flatCenter = worldXZ;
@@ -89,18 +92,18 @@ public static class ChunkGenerator
     /// 띠 중심선에 가까울수록, 군집 노이즈가 문턱보다 높을수록, 희귀도가 낮을수록 확률이 커진다.
     /// 확률의 합이 1보다 작으면 나머지는 '아무것도 없음'이다.
     /// 생성 때와 같은 시드 좌표를 쓰므로 게임 중 어느 위치든 다시 계산할 수 있다 — 저장하지 않는다.
+    /// height에는 원본 높이를 넘긴다 — 게임 코드는 <see cref="VoxelWorld.GetOre"/>를 쓴다.
     /// </summary>
     public static void GetOreDistribution(int gx, int gz, float height,
                                           List<(string oreId, float probability)> result)
     {
-        _cachedOres ??= _oreTable.GetAll();
         result.Clear();
 
         float wx    = gx + _seed;
         float wz    = gz + _seed;
         float total = 0f;
 
-        foreach (var ore in _cachedOres)
+        foreach (var ore in Ores)
         {
             if (height < ore.minHeight || height > ore.maxHeight) continue;
 

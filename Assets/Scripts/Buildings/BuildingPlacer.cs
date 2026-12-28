@@ -1,20 +1,17 @@
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.EventSystems;
 
-/// <summary>마우스 기반 건물 배치. 그리드 스냅 + 충돌 체크 + 프리뷰. R로 90° 회전.</summary>
+/// <summary>마우스 기반 건물 배치. 블록 칸에 맞춰 놓고, 놓을 수 있는지는 BuildingGrid에 묻는다. R로 90° 회전.</summary>
 public class BuildingPlacer : MonoBehaviour
 {
     [Header("레이어")]
     public LayerMask groundLayer;
-    public LayerMask buildingLayer;
 
     [Header("프리뷰 머티리얼")]
     public Material previewValidMat;
     public Material previewInvalidMat;
-
-    [Header("그리드")]
-    public float gridSize = 1f;
 
     private BuildingBase _currentPrefab;
     private GameObject   _previewGO;
@@ -26,20 +23,14 @@ public class BuildingPlacer : MonoBehaviour
     public bool         IsPlacing     => _isPlacing;
     public BuildingBase CurrentPrefab => _currentPrefab;
 
-    // 컴포넌트를 처음 붙일 때 레이어 마스크를 이름으로 채운다 (ChunkInstance=Ground, BuildingBase=Building)
-    private void Reset()
-    {
-        groundLayer   = LayerMask.GetMask(ChunkInstance.GROUND_LAYER);
-        buildingLayer = LayerMask.GetMask("Building");
-    }
+    // 컴포넌트를 처음 붙일 때 레이어 마스크를 이름으로 채운다
+    private void Reset() => groundLayer = LayerMask.GetMask(ChunkInstance.GROUND_LAYER);
 
     private void Awake()
     {
         // 마스크가 비어 있으면 레이캐스트가 아무것도 맞히지 못해 배치가 조용히 안 된다
         if (groundLayer.value == 0)
             Debug.LogWarning("[BuildingPlacer] groundLayer가 비어 있습니다 — Ground 레이어를 지정하세요.", this);
-        if (buildingLayer.value == 0)
-            Debug.LogWarning("[BuildingPlacer] buildingLayer가 비어 있습니다 — 건물끼리 겹쳐 놓일 수 있습니다.", this);
     }
 
     public void BeginPlace(BuildingBase prefab)
@@ -70,16 +61,23 @@ public class BuildingPlacer : MonoBehaviour
         if (!_isPlacing) return;
         if (Input.GetKeyDown(KeyCode.Escape)) { CancelPlace(); return; }
         if (Input.GetKeyDown(KeyCode.R)) _rotation *= Quaternion.Euler(0f, 90f, 0f);
-        if (!TryGetGroundPoint(out Vector3 pos)) return;
+        if (!TryGetTargetCell(out Vector3Int cell)) return;
 
-        Vector3 snapped = Snap(pos);
-        _previewGO.transform.SetPositionAndRotation(snapped, _rotation);
+        Vector3 pos = BuildingGrid.CellToPosition(cell);
+        _previewGO.transform.SetPositionAndRotation(pos, _rotation);
+        var world = VoxelWorld.Active;
         // 채굴기는 광맥이 있는 칸에만 — 광맥은 화면에 보이지 않으므로 프리뷰 색이 탐지기 역할을 한다
-        bool canPlace = CanPlace(snapped) && (!(_currentPrefab is MinerBuilding) || HasOre(snapped));
+        bool canPlace = BuildingGrid.CanPlace(world, cell, _rotation, _currentPrefab.Footprint)
+                     && (!(_currentPrefab is MinerBuilding) || HasOre(world, cell));
         SetPreviewMaterial(canPlace ? previewValidMat : previewInvalidMat);
 
-        if (canPlace && Input.GetMouseButtonDown(0)) PlaceBuilding(snapped);
+        if (canPlace && Input.GetMouseButtonDown(0) && !IsPointerOverUI()) PlaceBuilding(pos);
     }
+
+    // 커서가 잠겨 있으면 UI를 누를 수 없다 — 화면 가운데의 조준점 같은 UI가 배치를 막지 않게 한다
+    private static bool IsPointerOverUI()
+        => Cursor.lockState != CursorLockMode.Locked
+        && EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
 
     private void PlaceBuilding(Vector3 pos)
     {
@@ -88,48 +86,32 @@ public class BuildingPlacer : MonoBehaviour
         if (placed is MinerBuilding)
             Debug.Log("[BuildingPlacer] 채굴기 배치 — " +
                       string.Join(", ", _oreBuffer.Select(o => $"{o.oreId} {o.probability:P0}")));
-        ReconnectBelts(placed, pos);
+        BuildingGrid.Add(placed);
+        if (placed is ConveyorBelt belt) belt.ResolveConnections();
+        BuildingGrid.ReconnectBeltsAround(placed);
         // TODO: 건설 비용 차감
         CancelPlace();
     }
 
-    // 놓은 칸 주변 벨트가 새 건물을 소스·타깃으로 잡도록 다시 연결한다.
-    private void ReconnectBelts(BuildingBase placed, Vector3 pos)
+    private bool HasOre(VoxelWorld world, Vector3Int cell)
     {
-        // 방금 만든 건물의 콜라이더를 물리 쿼리가 보도록 동기화
-        Physics.SyncTransforms();
-        if (placed is ConveyorBelt belt) belt.ResolveConnections();
-        foreach (var col in Physics.OverlapSphere(pos + Vector3.up * 0.5f, 1.5f))
-        {
-            var neighbor = col.GetComponentInParent<ConveyorBelt>();
-            if (neighbor != null && neighbor != placed) neighbor.ResolveConnections();
-        }
-    }
-
-    private bool HasOre(Vector3 pos)
-    {
-        ChunkGenerator.GetOreDistribution(Mathf.RoundToInt(pos.x), Mathf.RoundToInt(pos.z), pos.y, _oreBuffer);
+        world.GetOre(cell.x, cell.z, _oreBuffer);
         return _oreBuffer.Count > 0;
     }
 
-    private bool TryGetGroundPoint(out Vector3 point)
+    /// <summary>가리킨 블록 면에 맞닿은 빈 칸.</summary>
+    private bool TryGetTargetCell(out Vector3Int cell)
     {
+        cell = default;
         // MainCamera 태그가 없으면 Camera.main이 null — 매 프레임 NRE 대신 배치만 멈춘다
         var cam = Camera.main;
-        if (cam == null) { point = Vector3.zero; return false; }
+        if (cam == null) return false;
         Ray ray = cam.ScreenPointToRay(Input.mousePosition);
-        if (Physics.Raycast(ray, out RaycastHit hit, 1000f, groundLayer))
-        { point = hit.point; return true; }
-        point = Vector3.zero; return false;
+        if (!Physics.Raycast(ray, out RaycastHit hit, 1000f, groundLayer)) return false;
+        // 면 위의 점은 두 칸의 경계에 있으므로 법선 방향으로 조금 옮겨 칸을 정한다
+        cell = ChunkUtils.WorldToCell(hit.point + hit.normal * 0.1f);
+        return true;
     }
-
-    private Vector3 Snap(Vector3 pos) => new(
-        Mathf.Round(pos.x / gridSize) * gridSize, pos.y,
-        Mathf.Round(pos.z / gridSize) * gridSize);
-
-    private bool CanPlace(Vector3 pos)
-        => Physics.OverlapBox(pos + Vector3.up * 0.5f,
-               Vector3.one * 0.45f, Quaternion.identity, buildingLayer).Length == 0;
 
     private void SetPreviewMaterial(Material mat)
     {

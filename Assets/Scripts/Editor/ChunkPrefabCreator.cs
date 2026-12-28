@@ -7,7 +7,8 @@ using UnityEngine;
 /// 프리팹 YAML을 손으로 쓰지 않고 에디터 API로 만들어서, 구성이 코드에 기록되고 언제든 다시 만들 수 있다.
 /// </summary>
 /// <remarks>
-/// 구성: MeshFilter + MeshRenderer(Terrain 머티리얼) + MeshCollider + ChunkPainter(TerrainPalette) + ChunkInstance, 레이어 Ground.
+/// 구성: MeshRenderer(Terrain 머티리얼 지정용) + ChunkPainter(TerrainPalette) + ChunkInstance, 레이어 Ground.
+/// 실제로 그리는 조각은 ChunkInstance가 실행 중에 자식으로 만든다.
 /// 팔레트·머티리얼은 이미 있으면 그대로 쓴다 — 사용자가 고친 색을 덮어쓰지 않는다.
 /// 프리팹은 이미 있으면 덮어쓸지 묻는다(GUID는 유지되므로 씬의 참조는 끊기지 않는다).
 /// </remarks>
@@ -79,9 +80,7 @@ public static class ChunkPrefabCreator
         var go = new GameObject("Chunk");
         try
         {
-            go.AddComponent<MeshFilter>();
             go.AddComponent<MeshRenderer>().sharedMaterial = material;
-            go.AddComponent<MeshCollider>();
 
             var painter = go.AddComponent<ChunkPainter>();
             painter.Palette = palette;

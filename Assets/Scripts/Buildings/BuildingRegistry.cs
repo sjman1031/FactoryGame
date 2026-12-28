@@ -63,12 +63,11 @@ public static class BuildingRegistry
             }
             var building = Object.Instantiate(prefab, save.position, save.rotation);
             building.Deserialize(save);
+            BuildingGrid.Add(building);
             if (building is ConveyorBelt belt) belts.Add(belt);
         }
 
-        // 벨트는 저장된 위치·방향 그대로 앞뒤 칸을 다시 찾아 연결한다.
-        // 방금 만든 건물의 콜라이더를 물리 쿼리가 보도록 먼저 동기화.
-        Physics.SyncTransforms();
+        // 벨트는 저장된 위치·방향 그대로 앞뒤 칸을 다시 찾아 연결한다. 모든 건물이 점유표에 오른 뒤에 한다.
         foreach (var belt in belts) belt.ResolveConnections();
     }
 

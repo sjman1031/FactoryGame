@@ -14,6 +14,10 @@ public class MovementConfig
     public float jumpHeight       = 3f;
     public float gravity          = -25f;
 
+    [Header("지형")]
+    [Tooltip("걸어서 오를 수 있는 턱 높이. 블록 한 칸(1m)을 점프 없이 오른다.")]
+    public float stepHeight       = 1.05f;
+
     [Header("카메라")]
     public float mouseSensitivity = 2f;
     public float pitchMin         = -80f;
@@ -70,6 +74,9 @@ public class PlayerMovementManager : SingletonManager<PlayerMovementManager>
         Vector3 move = CalcHorizontal(input, state);
         CalcVertical(input, grounded);
 
+        // 공중에서는 턱을 오르지 않는다 — 점프로 벽을 타고 오르는 것처럼 보이지 않게.
+        // stepOffset은 캐릭터 키보다 클 수 없다
+        _controller.CC.stepOffset = grounded ? Mathf.Min(_config.stepHeight, _controller.CC.height) : 0f;
         _controller.CC.Move((move + _velocity) * Time.fixedDeltaTime);
     }
 

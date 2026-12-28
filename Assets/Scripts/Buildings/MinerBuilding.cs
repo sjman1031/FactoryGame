@@ -25,8 +25,10 @@ public class MinerBuilding : BuildingBase, IItemOutput
         _yields.Clear();
         _totalPerMinute = 0f;
 
-        Vector3 p = transform.position;
-        ChunkGenerator.GetOreDistribution(Mathf.RoundToInt(p.x), Mathf.RoundToInt(p.z), p.y, _oreBuffer);
+        _oreBuffer.Clear();
+        var world = VoxelWorld.Active;
+        var cell  = BuildingGrid.PositionToCell(transform.position);
+        if (world != null) world.GetOre(cell.x, cell.z, _oreBuffer);
 
         foreach (var (oreId, probability) in _oreBuffer)
         {

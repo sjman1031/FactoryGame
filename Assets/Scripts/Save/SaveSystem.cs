@@ -4,12 +4,13 @@ using System.IO;
 using UnityEngine;
 
 // ══════════════════════════════════════════════════════════════
-// SaveSystem — world.bin (Binary) + live.json (JSON)
+// SaveSystem — world.bin · terrain.bin (Binary) + live.json (JSON)
 //
-// world.bin: 헤더(형식·시드) + 지형 (새 게임 1회 생성, 이후 읽기 전용)
-// live.json: 플레이어 + 건물 (플레이 중 수시 갱신)
+// world.bin:   헤더(형식·시드) + 원본 지형 높이 (새 게임 1회 생성, 이후 읽기 전용)
+// terrain.bin: 플레이어가 고친 블록만 (형식은 TerrainEdits). 고친 적이 없으면 파일이 없다
+// live.json:   플레이어 + 건물 (플레이 중 수시 갱신)
 //
-// 저장 시 live.json만 통째로 덮어씀 → world.bin 건드리지 않음
+// 저장 시 terrain.bin(바뀌었을 때만)과 live.json을 통째로 교체 → world.bin 건드리지 않음
 // 광맥은 저장하지 않는다 — 시드로 위치마다 다시 계산 (ChunkGenerator.GetOreDistribution)
 //
 // 실패 처리 원칙 — "기본값으로 대체"하지 않고 "알리고 보존"한다
@@ -30,7 +31,7 @@ public class SaveSystem
     public float WorldSeed { get; private set; }
 
     /// <summary>
-    /// live.json이 있었는데 읽지 못했다. 이 상태에서 저장하면 빈 데이터로 원본을 덮어쓰므로
+    /// live.json이나 terrain.bin이 있었는데 읽지 못했다. 이 상태에서 저장하면 빈 데이터로 원본을 덮어쓰므로
     /// SaveController가 종료 시 자동 저장을 막는다. 손상 파일은 CorruptBackupPath로 복사돼 있다.
     /// </summary>
     public bool   LoadFailed        { get; private set; }
@@ -49,6 +50,9 @@ public class SaveSystem
     private static string LiveJsonPath(int slot)
         => Path.Combine(SlotDir(slot), "live.json");
 
+    private static string TerrainBinPath(int slot)
+        => Path.Combine(SlotDir(slot), "terrain.bin");
+
     // world.bin은 생성이 끝까지 성공해야 .tmp에서 이 이름으로 바뀐다 — 파일이 있으면 완성된 월드다
     public static bool Exists(int slot) => File.Exists(WorldBinPath(slot));
 
@@ -57,6 +61,8 @@ public class SaveSystem
     private Dictionary<Vector2Int, (long offset, int length)> _chunkIndex;
     private BinaryReader                                      _reader;
     private byte[]                                            _chunkBytes;   // LoadChunk 읽기 버퍼 재사용
+    private TerrainEdits                                      _terrain;
+    private VoxelWorld                                        _world;
 
     // ── 초기화 ────────────────────────────────────────────────
     /// <summary>슬롯의 world.bin을 연다. 실패하면 false를 돌려주고 이유를 LastError에 남긴다.</summary>
@@ -70,9 +76,12 @@ public class SaveSystem
         try
         {
             sys.OpenWorldForRead();
+            sys._terrain = sys.LoadTerrain();
             Instance = sys;
             // 게임 중 광맥 확률 조회가 생성 때와 같은 시드를 쓰도록
             ChunkGenerator.SetSeed(sys.WorldSeed);
+            sys._world = new VoxelWorld(sys.HasChunk, sys.LoadChunk, sys._terrain);
+            VoxelWorld.SetActive(sys._world);
             return true;
         }
         catch (Exception e)
@@ -125,6 +134,7 @@ public class SaveSystem
     /// <summary>맵 안의 청크인지. 맵 밖 좌표는 경고 없이 건너뛰는 데 쓴다.</summary>
     public bool HasChunk(Vector2Int coord) => _chunkIndex != null && _chunkIndex.ContainsKey(coord);
 
+    /// <summary>원본 높이만 읽는다. 고친 블록까지 합친 지형은 <see cref="VoxelWorld"/>에 묻는다.</summary>
     public ChunkData LoadChunk(Vector2Int coord)
     {
         if (_reader == null || !_chunkIndex.TryGetValue(coord, out var entry))
@@ -158,6 +168,64 @@ public class SaveSystem
         {
             Debug.LogError($"[SaveSystem] 청크 {coord} 읽기 실패: {e.Message}");
             return null;
+        }
+    }
+
+    // ── terrain.bin 읽기 ──────────────────────────────────────
+    private TerrainEdits LoadTerrain()
+    {
+        string main       = TerrainBinPath(_slot);
+        bool   anyCorrupt = false;
+
+        // live.json과 같은 순서로 찾는다
+        foreach (string path in new[] { main, main + ".tmp", main + ".bak" })
+        {
+            if (!File.Exists(path)) continue;
+
+            if (!TryReadTerrain(path, out var edits, out float seed))
+            {
+                anyCorrupt = true;
+                if (path == main) BackupCorrupt(main);
+                continue;
+            }
+            // 새 월드를 만든 직후 앱이 꺼지면 이전 월드의 파일이 남을 수 있다 — 새 지형에 섞지 않는다
+            if (seed != WorldSeed)
+            {
+                Debug.LogWarning($"[SaveSystem] {Path.GetFileName(path)}은 다른 월드의 파일이라 쓰지 않습니다.");
+                continue;
+            }
+            if (path != main)
+            {
+                Debug.LogWarning($"[SaveSystem] terrain.bin을 쓸 수 없어 {Path.GetFileName(path)}에서 복구했습니다.");
+                edits.MarkDirty();   // 다음 저장에서 terrain.bin을 다시 만든다
+            }
+            return edits;
+        }
+
+        var empty = new TerrainEdits();
+        if (anyCorrupt)
+        {
+            LoadFailed = true;
+            empty.MarkDirty();       // 수동 저장을 하면 손상된 파일을 정상 파일로 바꾼다
+            Debug.LogError("[SaveSystem] 지형 수정 내용을 읽지 못해 원본 지형으로 시작합니다. 종료 시 자동 저장을 막습니다." +
+                           (CorruptBackupPath != null ? $" 원본 백업: {CorruptBackupPath}" : ""));
+        }
+        return empty;
+    }
+
+    private static bool TryReadTerrain(string path, out TerrainEdits edits, out float seed)
+    {
+        edits = null; seed = 0f;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            edits = TerrainEdits.Read(stream, out seed);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"[SaveSystem] {Path.GetFileName(path)} 읽기 실패: {e.Message}");
+            return false;
         }
     }
 
@@ -263,15 +331,22 @@ public class SaveSystem
     /// <summary>저장 후 캐시 무효화 — 다음 로드 시 파일에서 재읽기.</summary>
     private void InvalidateLiveCache() => _liveCache = null;
 
-    // ── live.json 저장 (world.bin 건드리지 않음) ──────────────
+    // ── terrain.bin · live.json 저장 (world.bin 건드리지 않음) ─
     /// <summary>
     /// 플레이 중 저장 시 호출.
-    /// live.json만 통째로 덮어씀 — world.bin은 변경 없음.
+    /// 고친 지형이 있으면 terrain.bin을 먼저 쓰고 live.json을 쓴다. 지형 저장에 실패하면 live.json도 쓰지 않는다 —
+    /// 파낸 자리에 놓은 건물만 저장돼 땅속에 묻히지 않게.
     /// unresolvedPlayerItems: 불러올 때 복원하지 못한 플레이어 아이템 — 버리지 않고 다시 쓴다.
     /// </summary>
     public bool Save(List<BuildingSaveData> buildings, PlayerController player,
                      List<InventoryEntry> unresolvedPlayerItems = null)
     {
+        if (_terrain.Dirty)
+        {
+            if (!WriteAtomic(TerrainBinPath(_slot), WriteTerrainTemp)) return false;
+            _terrain.MarkSaved();
+        }
+
         var live = new LiveData
         {
             buildings = buildings,
@@ -285,7 +360,8 @@ public class SaveSystem
         };
         InventorySaveUtil.Write(player.PlayerInventory, unresolvedPlayerItems, live.player.inventory);
 
-        if (!WriteJsonAtomic(LiveJsonPath(_slot), JsonUtility.ToJson(live, prettyPrint: false)))
+        string json = JsonUtility.ToJson(live, prettyPrint: false);
+        if (!WriteAtomic(LiveJsonPath(_slot), temp => File.WriteAllText(temp, json)))
             return false;
 
         InvalidateLiveCache();
@@ -293,16 +369,25 @@ public class SaveSystem
         return true;
     }
 
+    // 쓴 파일을 다시 읽어 본 뒤에야 교체하게 한다 — 바이너리는 손으로 고칠 수 없으므로
+    private void WriteTerrainTemp(string tempPath)
+    {
+        using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write))
+            _terrain.Write(stream, WorldSeed);
+        using (var stream = new FileStream(tempPath, FileMode.Open, FileAccess.Read))
+            TerrainEdits.Read(stream, out _);
+    }
+
     /// <summary>
     /// 임시 파일에 쓴 뒤 교체한다. 기존 파일은 .bak으로 남는다.
     /// (이전에는 Delete → Move 사이에 앱이 죽으면 live.json이 사라졌음)
     /// </summary>
-    private static bool WriteJsonAtomic(string finalPath, string json)
+    private static bool WriteAtomic(string finalPath, Action<string> writeTemp)
     {
         string tempPath = finalPath + ".tmp";
         try
         {
-            File.WriteAllText(tempPath, json);
+            writeTemp(tempPath);
             if (File.Exists(finalPath)) File.Replace(tempPath, finalPath, finalPath + ".bak");
             else                        File.Move(tempPath, finalPath);
             return true;
@@ -325,6 +410,7 @@ public class SaveSystem
     {
         _reader?.Close();
         _reader = null;
+        if (_world != null && VoxelWorld.Active == _world) VoxelWorld.SetActive(null);
     }
 
     // ══════════════════════════════════════════════════════════
@@ -453,6 +539,11 @@ public class SaveSystem
             File.Move(WorldTmpPath(slot), final);
 
             File.Move(live + ".tmp", live);
+
+            // 이전 월드의 지형 수정 내용을 치운다. 여기까지 오기 전에 앱이 꺼져도
+            // 시드가 달라서 LoadTerrain이 새 월드에 쓰지 않는다.
+            string terrain = TerrainBinPath(slot);
+            TryDelete(terrain); TryDelete(terrain + ".tmp"); TryDelete(terrain + ".bak");
         }
         catch
         {
