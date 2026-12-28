@@ -89,13 +89,33 @@ public static class BuildingGrid
         return true;
     }
 
-    /// <summary>건물 옆에 있는 벨트가 앞뒤 건물을 다시 찾게 한다. 건물을 놓거나 없앤 뒤 부른다.</summary>
+    /// <summary>블록도 건물도 없는 칸인지. 열린 월드가 없으면 건물만 본다.</summary>
+    public static bool IsOpen(Vector3Int cell)
+        => Get(cell) == null && (VoxelWorld.Active == null || !VoxelWorld.Active.IsSolid(cell));
+
+    /// <summary>건물 주변의 벨트가 앞뒤 건물을 다시 찾게 한다. 건물을 놓거나 없앤 뒤 부른다.</summary>
     public static void ReconnectBeltsAround(BuildingBase building)
     {
         CellsOf(building);
-        foreach (var cell in s_cells)
+        foreach (var cell in s_cells) ReconnectBeltsNear(cell);
+    }
+
+    /// <summary>
+    /// 이 칸이 막히거나 열릴 때 연결이 달라질 수 있는 벨트를 다시 잇는다. 블록을 고친 뒤에도 부른다.
+    /// 벨트는 한 칸 높이 차이까지 이어지므로 옆 칸의 위아래도 보고,
+    /// 이 칸을 지나 위로 올라가는 바로 아래 벨트도 본다.
+    /// </summary>
+    public static void ReconnectBeltsNear(Vector3Int cell)
+    {
+        Reconnect(cell + Vector3Int.down);
         foreach (var side in SIDES)
-            if (Get(cell + side) is ConveyorBelt belt && belt != building) belt.ResolveConnections();
+        for (int dy = -1; dy <= 1; dy++)
+            Reconnect(cell + side + new Vector3Int(0, dy, 0));
+    }
+
+    private static void Reconnect(Vector3Int cell)
+    {
+        if (Get(cell) is ConveyorBelt belt) belt.ResolveConnections();
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]

@@ -88,6 +88,7 @@ public class WorldStreamingManager : SingletonManager<WorldStreamingManager>
         MarkDirty(cell.x + 1, cell.z);
         MarkDirty(cell.x, cell.z - 1);
         MarkDirty(cell.x, cell.z + 1);
+        BuildingGrid.ReconnectBeltsNear(cell);   // 높이가 다른 벨트 사이가 막히거나 열렸을 수 있다
     }
 
     private void MarkDirty(int gx, int gz)

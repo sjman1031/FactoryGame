@@ -34,22 +34,37 @@ public class ConveyorBelt : BuildingBase, IItemInput
     /// </summary>
     public void ResolveConnections()
     {
-        inputSource  = FindNeighbor<IItemOutput>(-1);
-        outputTarget = FindNeighbor<IItemInput>(1);
-
-        // 앞 칸 벨트가 나를 향하고 있으면 둘이 서로에게 밀어 넣어 아이템이 영원히 오간다 — 연결하지 않는다
-        if (outputTarget is ConveyorBelt front &&
-            Vector3.Dot(front.transform.forward, transform.forward) < -0.5f)
-            outputTarget = null;
+        inputSource  = BuildingGrid.Get(NeighborCell(-1)) as IItemOutput;
+        outputTarget = FindOutput();
     }
 
-    // 앞(+1) 또는 뒤(-1) 칸의 건물. 같은 높이만 잇는다 — 한 칸 높은 곳과는 이어지지 않는다.
-    private T FindNeighbor<T>(int direction) where T : class
+    // 앞 칸의 건물. 앞 칸이 비어 있으면 한 칸(1m) 위, 그다음 한 칸 아래의 벨트와 잇는다.
+    // 높이가 달라도 이어지는 것은 벨트끼리뿐이다 — 채굴기·제작기·창고는 같은 높이여야 한다.
+    // 아이템이 지나갈 칸이 블록이나 건물로 막혀 있으면 잇지 않는다.
+    // 올라갈 때는 내 바로 위 칸, 내려갈 때는 앞 칸을 지난다.
+    private IItemInput FindOutput()
     {
-        Vector3 f    = transform.forward * direction;
-        var     cell = BuildingGrid.PositionToCell(transform.position)
-                     + new Vector3Int(Mathf.RoundToInt(f.x), 0, Mathf.RoundToInt(f.z));
-        return BuildingGrid.Get(cell) as T;
+        var front = NeighborCell(1);
+        var level = BuildingGrid.Get(front);
+        if (level != null) return level is ConveyorBelt b && IsFacingMe(b) ? null : level as IItemInput;
+
+        if (BuildingGrid.Get(front + Vector3Int.up) is ConveyorBelt up && !IsFacingMe(up) &&
+            BuildingGrid.IsOpen(NeighborCell(0) + Vector3Int.up)) return up;
+        if (BuildingGrid.Get(front + Vector3Int.down) is ConveyorBelt down && !IsFacingMe(down) &&
+            BuildingGrid.IsOpen(front)) return down;
+        return null;
+    }
+
+    // 앞 칸 벨트가 나를 향하고 있으면 둘이 서로에게 밀어 넣어 아이템이 영원히 오간다 — 연결하지 않는다
+    private bool IsFacingMe(ConveyorBelt front)
+        => Vector3.Dot(front.transform.forward, transform.forward) < -0.5f;
+
+    // 같은 높이의 앞(+1), 뒤(-1) 또는 자기(0) 칸
+    private Vector3Int NeighborCell(int direction)
+    {
+        Vector3 f = transform.forward * direction;
+        return BuildingGrid.PositionToCell(transform.position)
+             + new Vector3Int(Mathf.RoundToInt(f.x), 0, Mathf.RoundToInt(f.z));
     }
 
     /// <summary>앞 벨트가 밀어 넣을 때. 자리가 있으면 맨 뒤에 올린다.</summary>
